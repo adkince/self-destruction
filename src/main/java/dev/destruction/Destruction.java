@@ -21,7 +21,7 @@ private final List<Asset> remaining = new ArrayList<>(), lost = new ArrayList<>(
 private Path sandbox;
 private long elapsed, lastTick;
 private int completed, total;
-private static final long MINUTE = 60_000_000_000L;
+private static final long STAGE_INTERVAL = 120_000_000_000L;
 private boolean started, finished;
  public static final Set<Identifier> MISSING = java.util.concurrent.ConcurrentHashMap.newKeySet();
  private int hazardTicks;
@@ -151,7 +151,7 @@ private void tick(MinecraftClient client){
  client.reloadResources().whenComplete((v,e)->{reloading=false;});
  }
  if(finished){return;}
- int due=(int)Math.min(30,elapsed/MINUTE);
+ int due=(int)Math.min(30,elapsed/STAGE_INTERVAL);
  int before=completed;
  while(completed<due){
  int target=(int)Math.ceil(total*(completed+1)/30.0);
@@ -272,7 +272,7 @@ private void hud(DrawContext c){
  float damage=total==0?0:completed/30.0f;
  int panel=Math.min(w-4,310);
  c.fill(4,4,panel,70,0xB0101010);
- long seconds=Math.max(0,((completed+1)*MINUTE-elapsed+999_999_999L)/1_000_000_000L);
+ long seconds=Math.max(0,((completed+1)*STAGE_INTERVAL-elapsed+999_999_999L)/1_000_000_000L);
  c.drawTextWithShadow(client.textRenderer,"SELF DESTRUCTION | "+Math.round((1-damage)*100)+"% | x"+speed+" | "+(finished?"STOP":String.format("%02d:%02d",(seconds/speed)/60,(seconds/speed)%60)),8,8,0xFF5555);
  c.drawTextWithShadow(client.textRenderer,client.textRenderer.trimToWidth(status,Math.max(1,w-16)),8,22,0xFFFFFF);
  if(!lost.isEmpty())c.drawTextWithShadow(client.textRenderer,lost.getLast().description(),8,36,0xFFAAAA);
