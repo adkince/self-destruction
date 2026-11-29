@@ -25,6 +25,17 @@ private static final long MINUTE = 60_000_000_000L;
 private boolean started, finished;
  public static final Set<Identifier> MISSING = java.util.concurrent.ConcurrentHashMap.newKeySet();
  private int hazardTicks;
+ private int speed=1;
+ private String fault="";
+ private int faultTicks;
+ private volatile boolean reloading;
+ private final Set<Identifier> appliedMissing=new HashSet<>();
+ private boolean armed;
+ private boolean keyUp,keyDown;
+ private net.minecraft.server.MinecraftServer activeServer;
+ private int events;
+ private final int[] speeds={1,2,5,10,30,60};
+ private int speedIndex;
  private static final Block[] ERODIBLE = {Blocks.STONE,Blocks.DIRT,Blocks.GRASS_BLOCK,Blocks.COBBLESTONE,Blocks.OAK_PLANKS,Blocks.OAK_LOG,Blocks.SAND,Blocks.GRAVEL,Blocks.NETHERRACK,Blocks.END_STONE,Blocks.IRON_ORE,Blocks.DEEPSLATE};
 private String status = "";
 private final Random random = new Random();
@@ -86,12 +97,26 @@ private void start(MinecraftClient client) {
 }
 private void tick(MinecraftClient client){
  if(client.world==null||client.player==null||client.getServer()==null){lastTick=0;return;}
+ if(activeServer!=client.getServer()){
+ activeServer=client.getServer();started=false;finished=false;armed=false;elapsed=0;completed=0;total=0;events=0;remaining.clear();lost.clear();MISSING.clear();status="F8: начать эксперимент в тестовом мире";fault="";lastTick=0;client.reloadResources();
+ }
+ long window=client.getWindow().getHandle();
+ boolean up=org.lwjgl.glfw.GLFW.glfwGetKey(window,org.lwjgl.glfw.GLFW.GLFW_KEY_F9)==1;
+ boolean down=org.lwjgl.glfw.GLFW.glfwGetKey(window,org.lwjgl.glfw.GLFW.GLFW_KEY_F10)==1;
+ if(client.currentScreen==null){
+ if(up&&!keyUp)speedIndex=Math.min(speeds.length-1,speedIndex+1);
+ if(down&&!keyDown)speedIndex=Math.max(0,speedIndex-1);
+ if(org.lwjgl.glfw.GLFW.glfwGetKey(window,org.lwjgl.glfw.GLFW.GLFW_KEY_F8)==1)armed=true;
+ }
+ keyUp=up;keyDown=down;speed=speeds[speedIndex];
+ if(!armed)return;
  if(!started)start(client);
  long now=System.nanoTime();
- if(lastTick!=0&&!client.isPaused())elapsed+=Math.max(0,now-lastTick);
+ if(lastTick!=0&&!client.isPaused())elapsed+=Math.max(0,now-lastTick)*speed;
  lastTick=now;
  if(!client.isPaused() && completed>0 && ++hazardTicks>=20){hazardTicks=0;hazards(client,completed);}
- if(finished)return;
+ if(faultTicks>0)faultTicks--;
+ if(finished){return;}
  int due=(int)Math.min(30,elapsed/MINUTE);
  int before=completed;
  while(completed<due){
@@ -108,7 +133,8 @@ private void tick(MinecraftClient client){
  }
  completed++;
  }
- if(completed!=before)client.reloadResources();
+ if(completed!=before)faultTicks=100;
+ if(!reloading && !MISSING.equals(appliedMissing)){appliedMissing.clear();appliedMissing.addAll(MISSING);reloading=true;client.reloadResources().whenComplete((v,e)->{reloading=false;});}
  if(completed==30&&remaining.isEmpty()){finished=true;status="ЦЕЛОСТНОСТЬ 0% — СИСТЕМА РАЗРУШЕНА";}
 }
 private void hazards(MinecraftClient client,int stage){
@@ -122,6 +148,15 @@ private void hazards(MinecraftClient client,int stage){
  var center=player.getBlockPos();
  var rng=world.getRandom();
  int attempts=stage*2;
+ int event= rng.nextInt(8);
+ if(stage>=3 && event==0){world.setWeather(0,600,true,stage>=12);notice(client,"WEATHER ENGINE: отказ погодного цикла");}
+ if(stage>=6 && event==1){world.setTimeOfDay(world.getTimeOfDay()+1200);notice(client,"WORLD CLOCK: скачок времени");}
+ if(stage>=8 && event==2){player.addStatusEffect(new StatusEffectInstance(StatusEffects.NAUSEA,100,0));notice(client,"CAMERA: нарушение ориентации");}
+ if(stage>=10 && event==3){player.addStatusEffect(new StatusEffectInstance(StatusEffects.BLINDNESS,45,0));notice(client,"LIGHT ENGINE: кратковременный отказ");}
+ if(stage>=12 && event==4){player.addStatusEffect(new StatusEffectInstance(StatusEffects.LEVITATION,25,0));notice(client,"GRAVITY: сбой");}
+ if(stage>=15 && event==5){player.getHungerManager().addExhaustion(3.0f);notice(client,"METABOLISM: потеря энергии");}
+ if(stage>=18 && event==6){player.addStatusEffect(new StatusEffectInstance(StatusEffects.WITHER,40,0));notice(client,"HEALTH SYSTEM: повреждение");}
+ if(stage>=22 && event==7){player.addStatusEffect(new StatusEffectInstance(StatusEffects.POISON,80,0));notice(client,"STATUS ENGINE: повреждение");}
  for(int i=0;i<attempts;i++){
  BlockPos pos=center.add(rng.nextInt(13)-6,rng.nextInt(9)-4,rng.nextInt(13)-6);
  if(!world.isChunkLoaded(pos))continue;
@@ -129,7 +164,10 @@ private void hazards(MinecraftClient client,int stage){
  if(state.hasBlockEntity())continue;
  boolean eligible=false;
  for(Block block:ERODIBLE)if(state.isOf(block)){eligible=true;break;}
- if(eligible)world.setBlockState(pos,Blocks.AIR.getDefaultState(),3);
+ if(eligible){
+ if(stage>=12 && rng.nextInt(4)==0)world.setBlockState(pos,Blocks.COBWEB.getDefaultState(),3);
+ else world.setBlockState(pos,Blocks.AIR.getDefaultState(),3);
+ }
  }
  if(stage>=5)player.addStatusEffect(new StatusEffectInstance(StatusEffects.MINING_FATIGUE,60,Math.min(3,stage/10),false,false));
  if(stage>=10)player.addStatusEffect(new StatusEffectInstance(StatusEffects.HUNGER,60,stage/10,false,false));
@@ -138,17 +176,25 @@ private void hazards(MinecraftClient client,int stage){
  if(stage>=25)player.addStatusEffect(new StatusEffectInstance(StatusEffects.DARKNESS,60,0,false,false));
  });
 }
+private void notice(MinecraftClient client,String message){
+ client.execute(()->{fault=message;faultTicks=100;events++;});
+}
 private void hud(DrawContext c){
  MinecraftClient client=MinecraftClient.getInstance();
- if(!started||client.world==null)return;
+ if(client.world==null||client.getServer()==null)return;
+ if(!armed){c.drawTextWithShadow(client.textRenderer,"F8: начать разрушение (изменяет мир!)",8,8,0xFFAA55);return;}
+ if(!started)return;
  int w=c.getScaledWindowWidth(),h=c.getScaledWindowHeight();
  float damage=total==0?0:completed/30.0f;
- c.fill(4,4,w-4,56,0xD0000000);
+ int panel=Math.min(w-4,310);
+ c.fill(4,4,panel,70,0xB0101010);
  long seconds=Math.max(0,((completed+1)*MINUTE-elapsed+999_999_999L)/1_000_000_000L);
- c.drawTextWithShadow(client.textRenderer,"SELF DESTRUCTION | "+Math.round((1-damage)*100)+"% | "+(finished?"STOP":String.format("%02d:%02d",seconds/60,seconds%60)),8,8,0xFF5555);
+ c.drawTextWithShadow(client.textRenderer,"SELF DESTRUCTION | "+Math.round((1-damage)*100)+"% | x"+speed+" | "+(finished?"STOP":String.format("%02d:%02d",(seconds/speed)/60,(seconds/speed)%60)),8,8,0xFF5555);
  c.drawTextWithShadow(client.textRenderer,client.textRenderer.trimToWidth(status,Math.max(1,w-16)),8,22,0xFFFFFF);
  if(!lost.isEmpty())c.drawTextWithShadow(client.textRenderer,lost.getLast().description(),8,36,0xFFAAAA);
- c.fill(8,49,w-8,52,0xFF444444);
- c.fill(8,49,8+(int)(Math.max(0,w-16)*(1-damage)),52,0xFFFF5555);
+ c.drawTextWithShadow(client.textRenderer,"F9 + / F10 - | сбои: "+events,8,47,0xAAAAAA);
+ if(faultTicks>0)c.drawTextWithShadow(client.textRenderer,client.textRenderer.trimToWidth(fault,Math.max(1,w-16)),8,76,0xFF5555);
+ c.fill(8,62,panel-4,65,0xFF444444);
+ c.fill(8,62,8+(int)(Math.max(0,panel-12)*(1-damage)),65,0xFFFF5555);
 }
 }
