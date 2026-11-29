@@ -254,7 +254,6 @@ private void hazards(MinecraftClient client,int stage){
  else world.setBlockState(pos,Blocks.AIR.getDefaultState(),3);
  }
  }
- if(stage>=5)player.addStatusEffect(new StatusEffectInstance(StatusEffects.MINING_FATIGUE,60,Math.min(3,stage/10),false,false));
  if(stage>=10)player.addStatusEffect(new StatusEffectInstance(StatusEffects.HUNGER,60,stage/10,false,false));
  if(stage>=15)player.addStatusEffect(new StatusEffectInstance(StatusEffects.SLOWNESS,60,stage/15,false,false));
  if(stage>=20)player.addStatusEffect(new StatusEffectInstance(StatusEffects.WEAKNESS,60,stage/15,false,false));
