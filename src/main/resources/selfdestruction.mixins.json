@@ -5,7 +5,8 @@
   "client": [
     "AtlasPreparationMixin",
     "LightmapMixin",
-    "LivingEntityRendererMixin"
+    "LivingEntityRendererMixin",
+    "FontCorruptionMixin"
   ],
   "injectors": {
     "defaultRequire": 1
