@@ -9,7 +9,8 @@
     "FontCorruptionMixin",
     "HudCorruptionMixin",
     "InventoryCorruptionMixin",
-    "ScreenCorruptionMixin"
+    "ScreenCorruptionMixin",
+    "SplashOverlayMixin"
   ],
   "injectors": {
     "defaultRequire": 1
