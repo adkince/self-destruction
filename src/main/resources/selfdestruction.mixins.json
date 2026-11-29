@@ -10,7 +10,8 @@
     "HudCorruptionMixin",
     "InventoryCorruptionMixin",
     "ScreenCorruptionMixin",
-    "SplashOverlayMixin"
+    "SplashOverlayMixin",
+    "BackgroundReloadMixin"
   ],
   "injectors": {
     "defaultRequire": 1
