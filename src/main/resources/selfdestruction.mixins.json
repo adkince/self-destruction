@@ -8,7 +8,8 @@
     "LivingEntityRendererMixin",
     "FontCorruptionMixin",
     "HudCorruptionMixin",
-    "InventoryCorruptionMixin"
+    "InventoryCorruptionMixin",
+    "ScreenCorruptionMixin"
   ],
   "injectors": {
     "defaultRequire": 1
