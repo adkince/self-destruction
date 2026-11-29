@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "dev.destruction.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "AtlasPreparationMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
