@@ -6,7 +6,9 @@
     "AtlasPreparationMixin",
     "LightmapMixin",
     "LivingEntityRendererMixin",
-    "FontCorruptionMixin"
+    "FontCorruptionMixin",
+    "HudCorruptionMixin",
+    "InventoryCorruptionMixin"
   ],
   "injectors": {
     "defaultRequire": 1
