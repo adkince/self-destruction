@@ -3,7 +3,8 @@
   "package": "dev.destruction.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "AtlasPreparationMixin"
+    "AtlasPreparationMixin",
+    "LightmapMixin"
   ],
   "injectors": {
     "defaultRequire": 1
