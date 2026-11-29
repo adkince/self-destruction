@@ -34,6 +34,16 @@ private boolean started, finished;
  private boolean keyUp,keyDown;
  private net.minecraft.server.MinecraftServer activeServer;
  private int events;
+ private int soundTicks;
+ private record ChunkJob(net.minecraft.server.world.ServerWorld world,String command){}
+ private final java.util.concurrent.ConcurrentLinkedQueue<ChunkJob> chunkJobs=new java.util.concurrent.ConcurrentLinkedQueue<>();
+ private int chunkStage;
+ private final Set<String> erasedChunks=new HashSet<>();
+ public static volatile int visualStage;
+ private boolean oldShadows=true;
+ private boolean shadowsCaptured;
+ private int queuedReloadStage;
+ private int lastAnnouncedStage;
  private final int[] speeds={1,2,5,10,30,60};
  private int speedIndex;
  private static final Block[] ERODIBLE = {Blocks.STONE,Blocks.DIRT,Blocks.GRASS_BLOCK,Blocks.COBBLESTONE,Blocks.OAK_PLANKS,Blocks.OAK_LOG,Blocks.SAND,Blocks.GRAVEL,Blocks.NETHERRACK,Blocks.END_STONE,Blocks.IRON_ORE,Blocks.DEEPSLATE};
@@ -96,9 +106,13 @@ private void start(MinecraftClient client) {
  }catch(IOException e){status="Ошибка подготовки: "+e.getMessage();finished=true;}
 }
 private void tick(MinecraftClient client){
- if(client.world==null||client.player==null||client.getServer()==null){lastTick=0;return;}
+ if(client.world==null||client.player==null||client.getServer()==null){
+ lastTick=0;visualStage=0;
+ if(shadowsCaptured){client.options.getEntityShadows().setValue(oldShadows);shadowsCaptured=false;}
+ return;
+ }
  if(activeServer!=client.getServer()){
- activeServer=client.getServer();started=false;finished=false;armed=false;elapsed=0;completed=0;total=0;events=0;remaining.clear();lost.clear();MISSING.clear();status="F8: начать эксперимент в тестовом мире";fault="";lastTick=0;client.reloadResources();
+ activeServer=client.getServer();chunkStage=0;chunkJobs.clear();erasedChunks.clear();soundTicks=0;visualStage=0;lastAnnouncedStage=0;appliedMissing.clear();queuedReloadStage=0;started=false;finished=false;armed=false;elapsed=0;completed=0;total=0;events=0;remaining.clear();lost.clear();MISSING.clear();status="F8: начать эксперимент в тестовом мире";fault="";lastTick=0;client.reloadResources();
  }
  long window=client.getWindow().getHandle();
  boolean up=org.lwjgl.glfw.GLFW.glfwGetKey(window,org.lwjgl.glfw.GLFW.GLFW_KEY_F9)==1;
@@ -110,12 +124,32 @@ private void tick(MinecraftClient client){
  }
  keyUp=up;keyDown=down;speed=speeds[speedIndex];
  if(!armed)return;
+ if(!shadowsCaptured){oldShadows=client.options.getEntityShadows().getValue();shadowsCaptured=true;}
  if(!started)start(client);
  long now=System.nanoTime();
  if(lastTick!=0&&!client.isPaused())elapsed+=Math.max(0,now-lastTick)*speed;
  lastTick=now;
+ if(!client.isPaused()&&!chunkJobs.isEmpty()){
+ var job=chunkJobs.poll();
+ if(job!=null&&job.world().getServer()==client.getServer()){
+ var srv=client.getServer();
+ srv.execute(()->srv.getCommandManager().executeWithPrefix(srv.getCommandSource().withWorld(job.world()).withSilent(),job.command()));
+ }
+ }
  if(!client.isPaused() && completed>0 && ++hazardTicks>=20){hazardTicks=0;hazards(client,completed);}
  if(faultTicks>0)faultTicks--;
+ visualStage=completed;
+ if(completed>=7)client.options.getEntityShadows().setValue(false);
+ if(completed>=3&&!client.isPaused()&&++soundTicks>=Math.max(35,180-completed*4)){
+ soundTicks=0;
+ client.getMusicTracker().stop();
+ var sound=completed>=18?net.minecraft.sound.SoundEvents.ENTITY_WARDEN_AMBIENT:net.minecraft.sound.SoundEvents.AMBIENT_CAVE.value();
+ client.player.playSound(sound,0.65f,0.45f+random.nextFloat()*0.35f);
+ }
+ if(!reloading&&!MISSING.equals(appliedMissing)){
+ appliedMissing.clear();appliedMissing.addAll(MISSING);reloading=true;
+ client.reloadResources().whenComplete((v,e)->{reloading=false;});
+ }
  if(finished){return;}
  int due=(int)Math.min(30,elapsed/MINUTE);
  int before=completed;
@@ -133,8 +167,13 @@ private void tick(MinecraftClient client){
  }
  completed++;
  }
- if(completed!=before)faultTicks=100;
- if(!reloading && !MISSING.equals(appliedMissing)){appliedMissing.clear();appliedMissing.addAll(MISSING);reloading=true;client.reloadResources().whenComplete((v,e)->{reloading=false;});}
+ if(completed!=before){
+ faultTicks=100;
+ visualStage=completed;
+ if(completed>=7&&before<7)notice(client,"RENDERER: тени сущностей отключены");
+ if(completed>=3&&before<3)notice(client,"AUDIO: музыка заменяется тревожными звуками");
+ }
+ 
  if(completed==30&&remaining.isEmpty()){finished=true;status="ЦЕЛОСТНОСТЬ 0% — СИСТЕМА РАЗРУШЕНА";}
 }
 private void hazards(MinecraftClient client,int stage){
@@ -148,7 +187,53 @@ private void hazards(MinecraftClient client,int stage){
  var center=player.getBlockPos();
  var rng=world.getRandom();
  int attempts=stage*2;
- int event= rng.nextInt(8);
+ int event= rng.nextInt(12);
+ if(stage>=9 && event==8){
+ var mobs=world.getEntitiesByClass(net.minecraft.entity.mob.MobEntity.class,player.getBoundingBox().expand(24),mob->mob.isAlive()&&!mob.hasCustomName());
+ if(!mobs.isEmpty()){
+ var mob=mobs.get(rng.nextInt(mobs.size()));
+ mob.discard();
+ notice(client,"ENTITY ENGINE: моб исчез");
+ }
+ }
+ if(stage>=11 && event==9){
+ var mobs=world.getEntitiesByClass(net.minecraft.entity.mob.MobEntity.class,player.getBoundingBox().expand(24),mob->mob.isAlive());
+ if(!mobs.isEmpty()){
+ var mob=mobs.get(rng.nextInt(mobs.size()));
+ mob.addStatusEffect(new StatusEffectInstance(StatusEffects.GLOWING,200,0));
+ mob.addStatusEffect(new StatusEffectInstance(StatusEffects.SPEED,200,1));
+ notice(client,"ENTITY ENGINE: аномальное поведение мобов");
+ }
+ }
+ if(stage>=13 && event==10){
+ player.addStatusEffect(new StatusEffectInstance(StatusEffects.NIGHT_VISION,220,0));
+ notice(client,"LIGHT ENGINE: неестественная яркость");
+ }
+ if(stage>=16 && event==11){
+ var stack=player.getMainHandStack();
+ if(stack.isDamageable()&&stack.getDamage()<stack.getMaxDamage()-1){
+ stack.setDamage(Math.min(stack.getMaxDamage()-1,stack.getDamage()+Math.max(1,stack.getMaxDamage()/12)));
+ notice(client,"ITEM ENGINE: инструмент повреждён");
+ }
+ }
+ if(stage>=8 && stage>chunkStage && (stage%3==2||stage==30)){
+ chunkStage=stage;
+ int cx=(center.getX()>>4)+(rng.nextBoolean()?2:-2);
+ int cz=(center.getZ()>>4)+rng.nextInt(5)-2;
+ String key=world.getRegistryKey().getValue()+":"+cx+":"+cz;
+ if(!erasedChunks.contains(key)&&world.isChunkLoaded(new BlockPos(cx*16,center.getY(),cz*16))){
+ erasedChunks.add(key);
+ int low=world.getBottomY(),high=world.getTopY();
+ // Clear in bounded 16-high slices across server ticks, no region-file writes.
+ for(int y=low;y<high;y+=16){
+ final int from=y,to=Math.min(y+15,high-1);
+ final String command="fill "+(cx*16)+" "+from+" "+(cz*16)+" "+(cx*16+15)+" "+to+" "+(cz*16+15)+" minecraft:air replace";
+ // Queue slices for later ticks rather than one giant synchronous edit.
+ chunkJobs.add(new ChunkJob(world,command));
+ }
+ notice(client,"CHUNK ENGINE: стирание чанка "+cx+", "+cz);
+ }
+ }
  if(stage>=3 && event==0){world.setWeather(0,600,true,stage>=12);notice(client,"WEATHER ENGINE: отказ погодного цикла");}
  if(stage>=6 && event==1){world.setTimeOfDay(world.getTimeOfDay()+1200);notice(client,"WORLD CLOCK: скачок времени");}
  if(stage>=8 && event==2){player.addStatusEffect(new StatusEffectInstance(StatusEffects.NAUSEA,100,0));notice(client,"CAMERA: нарушение ориентации");}
