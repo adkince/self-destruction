@@ -1,0 +1,1 @@
+{"targets":["swap"],"passes":[{"name":"sd_corrupt","intarget":"minecraft:main","outtarget":"swap","uniforms":[{"name":"Mode","values":[6]}]},{"name":"sd_corrupt","intarget":"swap","outtarget":"minecraft:main","uniforms":[{"name":"Mode","values":[0]}]}]}
